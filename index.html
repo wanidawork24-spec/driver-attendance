@@ -1988,20 +1988,32 @@ function loadDrivers() {
     .withFailureHandler(function(err){ hideSpinner(); showToast(err.message,'error'); })
     .getDriverListForAdmin(currentUser.token);
 }
-function approveDriver(id) {
-  showSpinner('กำลังอนุมัติ...');
+/* เปลี่ยนสถานะพนักงาน -- แสดงว่าสำเร็จเฉพาะเมื่อเซิร์ฟเวอร์ยืนยัน (success) เท่านั้น */
+function saveDriverStatus(id, status, spinnerMsg, successMsg, onSaved) {
+  showSpinner(spinnerMsg);
   google.script.run
-    .withSuccessHandler(function(){ hideSpinner(); showToast('อนุมัติเรียบร้อย พนักงานสามารถเข้าใช้งานได้แล้ว','success'); loadDrivers(); refreshDriverBadge(); })
-    .withFailureHandler(function(err){ hideSpinner(); showToast(err.message,'error'); })
-    .setDriverStatus(currentUser.token, id, 'Active');
+    .withSuccessHandler(function(res){
+      if (res && res.authExpired) { handleAuthExpired(); return; }
+      hideSpinner();
+      if (!res || !res.success) { showToast((res && res.message) || 'บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง','error'); return; }
+      showToast(successMsg,'success');
+      onSaved();
+    })
+    .withFailureHandler(function(err){
+      console.error('setDriverStatus error:', err);
+      hideSpinner();
+      showToast('ไม่สามารถยืนยันผลการบันทึกได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่','error');
+    })
+    .setDriverStatus(currentUser.token, id, status);
+}
+function approveDriver(id) {
+  saveDriverStatus(id, 'Active', 'กำลังอนุมัติ...', 'อนุมัติเรียบร้อย พนักงานสามารถเข้าใช้งานได้แล้ว',
+    function(){ loadDrivers(); refreshDriverBadge(); });
 }
 function rejectDriver(id) {
   if (!confirm('ปฏิเสธการสมัครของพนักงานคนนี้? บัญชีจะถูกตั้งเป็นปิดใช้งาน')) return;
-  showSpinner('กำลังบันทึก...');
-  google.script.run
-    .withSuccessHandler(function(){ hideSpinner(); showToast('ปฏิเสธคำขอแล้ว','success'); loadDrivers(); refreshDriverBadge(); })
-    .withFailureHandler(function(err){ hideSpinner(); showToast(err.message,'error'); })
-    .setDriverStatus(currentUser.token, id, 'Inactive');
+  saveDriverStatus(id, 'Inactive', 'กำลังบันทึก...', 'ปฏิเสธคำขอแล้ว',
+    function(){ loadDrivers(); refreshDriverBadge(); });
 }
 function refreshDriverBadge() {
   google.script.run.withSuccessHandler(function(res){
@@ -2030,11 +2042,7 @@ function resetDriverPw(id) {
     .adminResetDriverPassword(currentUser.token, id);
 }
 function toggleDriver(id, status) {
-  showSpinner('กำลังบันทึก...');
-  google.script.run
-    .withSuccessHandler(function(){ hideSpinner(); showToast('บันทึกสำเร็จ','success'); loadDrivers(); })
-    .withFailureHandler(function(err){ hideSpinner(); showToast(err.message,'error'); })
-    .setDriverStatus(currentUser.token, id, status);
+  saveDriverStatus(id, status, 'กำลังบันทึก...', 'บันทึกสำเร็จ', loadDrivers);
 }
 function loadSitesList() {
   showSpinner('กำลังโหลด...');
