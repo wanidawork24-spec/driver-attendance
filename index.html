@@ -815,6 +815,34 @@ function setDateLimits(ids) {
   });
 }
 
+/* ===== วันที่/เวลาอัตโนมัติของฟอร์มเช็คอิน-เช็คเอาท์ =====
+   อัปเดตเป็นเวลาปัจจุบันเรื่อยๆ จนกว่าพนักงานจะแก้ไขเอง ค่าที่แก้ไขเองจะไม่ถูกเขียนทับ */
+var AUTO_TIME_PAIRS = { ci:['ciDate','ciTime'], co:['coDate','coTime'] };
+var autoTimeDriver = null;
+function refreshAutoTimes() {
+  Object.keys(AUTO_TIME_PAIRS).forEach(function(which){
+    var dateEl = document.getElementById(AUTO_TIME_PAIRS[which][0]);
+    var timeEl = document.getElementById(AUTO_TIME_PAIRS[which][1]);
+    dateEl.max = todayISO();
+    // ถ้าพิมพ์เวลาเองแล้ว ต้องคงวันที่ไว้คู่กัน ไม่ให้เลื่อนเป็นวันใหม่หลังเที่ยงคืน
+    if (!dateEl.dataset.manual && !timeEl.dataset.manual) dateEl.value = todayISO();
+    if (!timeEl.dataset.manual) timeEl.value = nowHM();
+  });
+}
+function resetAutoTime(which) {
+  AUTO_TIME_PAIRS[which].forEach(function(id){ delete document.getElementById(id).dataset.manual; });
+  refreshAutoTimes();
+}
+Object.keys(AUTO_TIME_PAIRS).forEach(function(which){
+  AUTO_TIME_PAIRS[which].forEach(function(id){
+    document.getElementById(id).addEventListener('input', function(){ this.dataset.manual = '1'; });
+  });
+});
+// มือถือหยุดตัวจับเวลาเมื่อพับหน้าจอ จึงต้องอัปเดตทันทีที่กลับมาเปิดหน้านี้
+document.addEventListener('visibilitychange', function(){
+  if (!document.hidden && currentDriver) { updateClock(); refreshAutoTimes(); }
+});
+
 /* ======================= FACE-API ======================= */
 function loadScriptOnce(url) {
   return new Promise(function(resolve, reject){
@@ -1182,10 +1210,12 @@ function initKiosk() {
   document.getElementById('kioskDriverName').textContent = currentDriver.driverName + ' (' + currentDriver.driverId + ')';
   document.getElementById('ciDriverName').value = currentDriver.driverName;
   updateClock();
-  if (!window._clockTimer) window._clockTimer = setInterval(updateClock, 30000);
-  setDateLimits(['ciDate','coDate']);
-  document.getElementById('ciTime').value = nowHM();
-  document.getElementById('coTime').value = nowHM();
+  if (!window._clockTimer) window._clockTimer = setInterval(function(){ updateClock(); refreshAutoTimes(); }, 30000);
+  if (autoTimeDriver !== currentDriver) {
+    // เข้าสู่ระบบใหม่ -> เริ่มนับเวลาอัตโนมัติใหม่
+    autoTimeDriver = currentDriver;
+    resetAutoTime('ci'); resetAutoTime('co');
+  } else refreshAutoTimes();
   loadFaceModels();
   loadSites();
   // ถ้ามีรายการที่เช็คอินค้างอยู่ (ยังไม่เช็คเอาท์) ให้พาไปหน้าเช็คเอาท์ทันที
@@ -1224,6 +1254,7 @@ function switchKioskTab(tab) {
   document.getElementById('tabOutBtn').className = 'tab' + (isOut?' tab-active-emerald':'');
   document.getElementById('tabHistBtn').className = 'tab' + (isHist?' tab-active-indigo':'');
   document.getElementById('kioskHeader').className = isOut ? 'header-emerald' : 'header-indigo';
+  refreshAutoTimes();
   if (isOut) loadActiveTrips();
   if (isHist) loadMyHistory();
   if (!isIn) stopCam('ci');
@@ -1276,6 +1307,7 @@ function handleCheckIn(e) {
     .processCheckIn(payload);
 }
 function resetCheckInForm() {
+  resetAutoTime('ci');
   document.getElementById('startMileage').value = '';
   document.getElementById('ciSiteName').value = '';
   camState.ci.shot = null; camState.ci.desc = null; gpsState.ci = null;
@@ -1388,6 +1420,8 @@ async function handleCheckOut(e) {
   var d = document.getElementById('coDate').value;
   if (d > todayISO()) { showToast('ไม่สามารถลงวันที่ล่วงหน้าได้','error'); return; }
 
+  var coTimeStr = document.getElementById('coTime').value;
+
   showSpinner('กำลังยืนยันใบหน้าและบันทึกข้อมูล...');
   var hotelBase64 = await fileToBase64(document.getElementById('hotelFile').files[0]);
   var otherBase64 = await fileToBase64(document.getElementById('otherFile').files[0]);
@@ -1395,7 +1429,7 @@ async function handleCheckOut(e) {
   var payload = {
     logId: logId,
     checkOutDate: d,
-    checkOutTimeStr: document.getElementById('coTime').value,
+    checkOutTimeStr: coTimeStr,
     endMileage: document.getElementById('endMileage').value,
     lat: gpsState.co.lat, lng: gpsState.co.lng,
     photoBase64: camState.co.shot,
@@ -1417,6 +1451,7 @@ async function handleCheckOut(e) {
       if (!res.success) { showToast(res.message,'error'); return; }
       showToast('เช็คเอาท์สำเร็จ! ระยะทางรวม '+res.totalDistance+' กม.','success');
       document.getElementById('checkOutForm').reset();
+      resetAutoTime('co');
       document.getElementById('hotelSection').classList.add('hidden');
       document.getElementById('otherSection').classList.add('hidden');
       document.getElementById('totalDistanceDisplay').textContent = '0';
