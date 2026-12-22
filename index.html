@@ -708,7 +708,7 @@ function showToast(msg, type) {
   document.getElementById('toastRoot').appendChild(el);
   setTimeout(function(){ el.remove(); }, 3800);
 }
-function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+function closeModal() { document.getElementById('modalRoot').innerHTML = ''; releaseReceiptPdf(); }
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
     return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c];
@@ -1673,16 +1673,44 @@ function loadLogs() {
     .getAllLogs(currentUser.token, f);
 }
 
+/* ใบเสร็จเป็นได้ทั้งรูปและ PDF -- ดูจากเนื้อไฟล์ด้วย (base64 ของ "%PDF-" ขึ้นต้นด้วย JVBERi0)
+   เผื่อเซิร์ฟเวอร์ส่ง PDF กลับมาโดยระบุชนิดไฟล์เป็นรูป */
+var receiptPdfUrl = null;
+function releaseReceiptPdf() {
+  if (receiptPdfUrl) { URL.revokeObjectURL(receiptPdfUrl); receiptPdfUrl = null; }
+}
+function isPdfReceipt(data) {
+  return /^data:application\/pdf[;,]/i.test(data) || /^JVBERi0/.test(data.slice(data.indexOf(',') + 1));
+}
+function base64ToPdfUrl(data) {
+  var bin = atob(data.slice(data.indexOf(',') + 1));
+  var arr = new Uint8Array(bin.length);
+  for (var i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([arr], { type: 'application/pdf' }));
+}
 function viewReceipt(fileId) {
-  showSpinner('กำลังโหลดรูป...');
+  showSpinner('กำลังโหลดไฟล์...');
   google.script.run
     .withSuccessHandler(function(res){
       if (res && res.authExpired) { handleAuthExpired(); return; }
       hideSpinner();
-      if (!res.success) { showToast('ไม่สามารถโหลดรูปได้','error'); return; }
+      if (!res.success) { showToast('ไม่สามารถโหลดไฟล์ได้','error'); return; }
+      releaseReceiptPdf();
+      var title = 'รูปภาพ', body;
+      if (isPdfReceipt(res.base64)) {
+        receiptPdfUrl = base64ToPdfUrl(res.base64);
+        title = 'ไฟล์ PDF';
+        /* มือถือบางรุ่นแสดง PDF ในหน้าเว็บไม่ได้ จึงมีปุ่มเปิดไฟล์ให้เสมอ */
+        body = (navigator.pdfViewerEnabled === false
+            ? '<p style="font-size:12.5px;color:#64748b;">เบราว์เซอร์นี้แสดง PDF ในหน้านี้ไม่ได้ กรุณากดปุ่มด้านล่างเพื่อเปิดไฟล์</p>'
+            : '<iframe src="'+receiptPdfUrl+'" title="ใบเสร็จ PDF" style="width:100%;height:60vh;border:1px solid #e2e8f0;border-radius:12px;"></iframe>') +
+          '<a class="btn btn-indigo" style="margin-top:14px;text-decoration:none;" href="'+receiptPdfUrl+'" target="_blank" rel="noopener">เปิดไฟล์ PDF</a>';
+      } else {
+        body = '<img src="'+res.base64+'" style="width:100%;border-radius:12px;">';
+      }
       document.getElementById('modalRoot').innerHTML =
         '<div class="overlay" onclick="closeModal()"><div class="modal" onclick="event.stopPropagation()">' +
-        '<div class="modal-title">รูปภาพ</div><img src="'+res.base64+'" style="width:100%;border-radius:12px;">' +
+        '<div class="modal-title">'+title+'</div>' + body +
         '<div class="btn btn-outline" style="margin-top:14px;" onclick="closeModal()">ปิด</div></div></div>';
     })
     .withFailureHandler(function(err){ hideSpinner(); showToast(err.message,'error'); })
